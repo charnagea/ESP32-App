@@ -1,0 +1,20 @@
+FAILS game/tests/probes/DefaultArgs/
+/home/runner/work/ESP32-App/ESP32-App/game/tests/probes/DefaultArgs/DefaultArgs.ino: In function 'void setup()':
+/home/runner/work/ESP32-App/ESP32-App/game/tests/probes/DefaultArgs/DefaultArgs.ino:4:3: error: 'at' was not declared in this scope
+    4 |   at("x");
+      |   ^~
+
+[92mUsed platform[0m [92mVersion[0m [90mPath[0m
+[93mesp32:esp32[0m   3.3.8   [90m/home/runner/.arduino15/packages/esp32/hardware/esp32/3.3.8[0m
+Error during build: exit status 1
+FAILS game/tests/probes/NoReturn/
+/home/runner/work/ESP32-App/ESP32-App/game/tests/probes/NoReturn/NoReturn.ino:6:19: error: function 'void stopHere()' declared '[[noreturn]]' but its first declaration was not
+    6 | [[noreturn]] void stopHere() {
+      |                   ^~~~~~~~
+/home/runner/work/ESP32-App/ESP32-App/game/tests/probes/NoReturn/NoReturn.ino:6:6: note: previous declaration of 'void stopHere()'
+    6 | [[noreturn]] void stopHere() {
+      |      ^~~~~~~~
+
+[92mUsed platform[0m [92mVersion[0m [90mPath[0m
+[93mesp32:esp32[0m   3.3.8   [90m/home/runner/.arduino15/packages/esp32/hardware/esp32/3.3.8[0m
+Error during build: exit status 1
