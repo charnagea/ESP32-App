@@ -62,6 +62,7 @@
 #define SESSION_MAX_MS     200000UL
 #define WAKE_LOW_WAIT_MS   5000
 #define HEARTBEAT_S        43200    // one heartbeat every 12 h
+#define UPLOAD_RETRY_S     300      // [E] photos still waiting: retry after 5 min, doubling
 #define MAX_PHOTO_BYTES    120000   // below the 153,600-byte AT+HTTPDATA limit [DS, AT]
 #define MAX_STORED_FILES   50       // [E] about 1.4 MB partition / 25 KB photos — check
 #define BAT_DIVIDER        2.0f     // [E] board divider — calibrate (I-07)
@@ -86,6 +87,7 @@ RTC_DATA_ATTR uint16_t eventsInWindow = 0;
 RTC_DATA_ATTR time_t   lastHeartbeat = 0;
 RTC_DATA_ATTR uint32_t droppedPhotos = 0;
 RTC_DATA_ATTR bool     tamperPending = false;
+RTC_DATA_ATTR uint8_t  uploadTries = 0;     // sessions in a row that left photos behind
 
 // ---------- State that survives power loss (NVS flash) ----------
 Preferences prefs;
@@ -411,14 +413,25 @@ bool httpBegin(const char *url, const char *contentType, size_t len) {
   return at(cmd, "DOWNLOAD", 5000);
 }
 
+// Keep reading into atBuf (without clearing it) until the line that starts
+// at position 'from' is complete.
+bool finishLine(int from, uint32_t timeoutMs) {
+  unsigned long t0 = millis();
+  while (millis() - t0 < timeoutMs) {
+    if (atBuf.indexOf('\n', from) >= 0) return true;
+    while (SerialAT.available()) atBuf += (char)SerialAT.read();
+    delay(2);
+  }
+  return false;
+}
+
 int httpFinish() {                                   // returns the HTTP status, or -1
   if (!waitFor("OK", 30000)) return -1;              // body accepted
   if (!at("+HTTPACTION=1", "+HTTPACTION:", 90000)) return -1;
-  waitFor("\r\n", 2000);                             // rest of the line
-  int method = 0, status = -1, dataLen = 0;
   int p = atBuf.indexOf("+HTTPACTION:");
-  String line = (p >= 0) ? atBuf.substring(p) : atBuf;
-  sscanf(line.c_str(), "+HTTPACTION: %d,%d,%d", &method, &status, &dataLen);
+  finishLine(p, 2000);                               // the status is on the rest of this line
+  int method = 0, status = -1, dataLen = 0;
+  sscanf(atBuf.c_str() + p, "+HTTPACTION: %d,%d,%d", &method, &status, &dataLen);
   at("+HTTPTERM", "OK", 5000);
   return status;
 }
@@ -533,6 +546,11 @@ void goToSleep() {   // never returns
   // Wake on WAKE/tamper going high, and on a timer for the next heartbeat.
   if (!lineHigh) esp_sleep_enable_ext1_wakeup_io(mask, ESP_EXT1_WAKEUP_ANY_HIGH);
   long untilHb = HEARTBEAT_S - (long)(nowS() - lastHeartbeat);
+  if (countStored(nullptr) > 0) {                 // photos waiting: don't leave them 12 h
+    int k = uploadTries > 6 ? 5 : (uploadTries > 0 ? uploadTries - 1 : 0);
+    long retry = (long)UPLOAD_RETRY_S << k;      // 5, 10, 20, 40, 80, 160 min
+    if (retry < untilHb) untilHb = retry;
+  }
   if (lineHigh || untilHb < 60) untilHb = 60;     // a stuck line: check again in a minute
   esp_sleep_enable_timer_wakeup((uint64_t)untilHb * 1000000ULL);
 
@@ -616,6 +634,8 @@ void setup() {
   uint16_t mvNow = readBatteryMv();
   if (mvNow >= FLOOR_LTE_MV && (photosWaiting || heartbeatDue || tamperPending)) {
     modemSession(mvNow, heartbeatDue);
+    if (countStored(nullptr) > 0) { if (uploadTries < 255) uploadTries++; }
+    else uploadTries = 0;                          // everything sent: back to normal
   }
   goToSleep();
 }

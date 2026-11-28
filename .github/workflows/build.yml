@@ -48,6 +48,62 @@ jobs:
           path: "*.log"
           if-no-files-found: ignore
 
+  game:
+    name: Test the Night Shift game levels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Every solution passes, every listed mistake fails
+        run: node game/tests/levels.test.js 2>&1 | tee game.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-logs
+          path: "*.log"
+          if-no-files-found: ignore
+
+  game-sketches:
+    name: Compile the game's sketches with the real core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install esp32 core 3.3.8
+        env:
+          URL: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+        run: |
+          arduino-cli core update-index --additional-urls "$URL"
+          arduino-cli core install esp32:esp32@3.3.8 --additional-urls "$URL"
+      - name: Compiler probes (default arguments, [[noreturn]]) — results only
+        continue-on-error: true
+        run: |
+          for p in game/tests/probes/*/; do
+            if arduino-cli compile --fqbn esp32:esp32:esp32wrover "$p" > one.log 2>&1; then echo "COMPILES $p"; else echo "FAILS $p"; tail -n 25 one.log; fi
+          done 2>&1 | tee probes.log
+      - name: Every level's solution and given sketch
+        run: |
+          node game/tests/export-sketches.js build/sketches
+          fail=0
+          : > game-sketches.log
+          while read -r fqbn dir; do
+            if arduino-cli compile --fqbn "$fqbn" "$dir" > one.log 2>&1; then echo "ok   $dir" >> game-sketches.log
+            else echo "FAIL $dir" >> game-sketches.log; tail -n 40 one.log >> game-sketches.log; fail=1; fi
+          done < build/sketches/list.txt
+          cat game-sketches.log
+          exit $fail
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-sketch-logs
+          path: "*.log"
+          if-no-files-found: ignore
+
   android:
     name: Build the Android app
     needs: firmware          # no APK unless both firmware programs compile
@@ -92,7 +148,7 @@ jobs:
 
   report:
     name: Write the build report to the ci-logs branch
-    needs: [firmware, android]
+    needs: [firmware, android, game, game-sketches]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -112,6 +168,8 @@ jobs:
             echo
             echo "- firmware: ${{ needs.firmware.result }}"
             echo "- android: ${{ needs.android.result }}"
+            echo "- game levels: ${{ needs.game.result }}"
+            echo "- game sketches on the real core: ${{ needs.game-sketches.result }}"
           } > SUMMARY.md
           for f in ../logs/*.log; do [ -f "$f" ] && tail -c 60000 "$f" > "$(basename "$f")"; done
           git add -A

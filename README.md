@@ -31,3 +31,8 @@ Settings you still have to fill in: `UPLOAD_URL`, `APN`, `BAT_DIVIDER`/`BAT_CAL`
 ## Signing key
 
 `android/app/signing/keystore.b64` is a dedicated key for this personal, sideloaded app only, so updates install over each other. Don't reuse it for anything published.
+
+
+## Night Shift (PC game)
+
+`game/` holds Night Shift, a PC game on the same project: your C++ runs on simulated boards, you wire and solder on a virtual bench, and every level ends with a checkpoint for the real hardware. See `game/README.md`.

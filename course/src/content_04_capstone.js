@@ -505,6 +505,7 @@ M.push({
 #define SESSION_MAX_MS     200000UL
 #define WAKE_LOW_WAIT_MS   5000
 #define HEARTBEAT_S        43200
+#define UPLOAD_RETRY_S     300
 #define MAX_PHOTO_BYTES    120000
 #define MAX_STORED_FILES   50
 #define BAT_DIVIDER        2.0f
@@ -520,7 +521,8 @@ RTC_DATA_ATTR time_t   windowStart = 0;
 RTC_DATA_ATTR uint16_t eventsInWindow = 0;
 RTC_DATA_ATTR time_t   lastHeartbeat = 0;
 RTC_DATA_ATTR uint32_t droppedPhotos = 0;
-RTC_DATA_ATTR bool     tamperPending = false;` }
+RTC_DATA_ATTR bool     tamperPending = false;
+RTC_DATA_ATTR uint8_t  uploadTries = 0;` }
     ]},
     { id: 'ch-2', title: 'Lab 2 · Receive into a queue', blocks: [
       { t: 'lab', id: 'h2', title: 'RxItem, the queue and onDataRecv',
@@ -817,7 +819,7 @@ void modemPowerOff() {
     ]},
     { id: 'ch-8', title: 'Lab 8 · HTTP upload', blocks: [
       { t: 'lab', id: 'h8', title: 'httpBegin(), httpFinish(), uploadFile()',
-        task: '<ul><li>httpBegin(url, type, len): HTTPTERM (cleanup), HTTPINIT, HTTPPARA URL, HTTPPARA CONTENT, HTTPDATA=len,30 waiting for "DOWNLOAD".</li><li>httpFinish(): wait for OK, HTTPACTION=1 waiting for "+HTTPACTION:", read the line, parse the status with sscanf, HTTPTERM, return the status.</li><li>uploadFile(path, mv): stream the file in 512-byte blocks after httpBegin; delete it <b>only</b> on a 2xx status.</li></ul>',
+        task: '<ul><li>httpBegin(url, type, len): HTTPTERM (cleanup), HTTPINIT, HTTPPARA URL, HTTPPARA CONTENT, HTTPDATA=len,30 waiting for "DOWNLOAD".</li><li>httpFinish(): wait for OK, HTTPACTION=1 waiting for "+HTTPACTION:", read the rest of that line <b>without clearing atBuf</b> (waitFor() empties it, so the line you just found would be lost), parse the status with sscanf, HTTPTERM, return the status.</li><li>uploadFile(path, mv): stream the file in 512-byte blocks after httpBegin; delete it <b>only</b> on a 2xx status.</li></ul>',
         starter: R`bool httpBegin(const char *url, const char *contentType, size_t len) {
 }
 
@@ -834,6 +836,7 @@ bool uploadFile(const String &path, uint16_t mv) {
           { re: R`"DOWNLOAD"`, msg: 'waits for DOWNLOAD' },
           { re: R`"\+HTTPACTION=1"`, msg: 'AT+HTTPACTION=1 (POST)' },
           { re: R`sscanf\s*\([^;]*\+HTTPACTION: %d,%d,%d`, msg: 'parses +HTTPACTION: method,status,len' },
+          { re: R`^(?![\s\S]*\bwaitFor\s*\(\s*"\\r\\n")`, msg: 'does not call waitFor() for the rest of the line (it would empty atBuf)' },
           { re: R`"\+HTTPTERM"`, msg: 'AT+HTTPTERM' },
           { re: R`SerialAT\.write\s*\(\s*\w+\s*,\s*\w+\s*\)`, msg: 'streams the file bytes to the modem' },
           { re: R`status\s*>=\s*200\s*&&\s*status\s*<\s*300`, msg: 'success = 2xx' },
@@ -851,14 +854,25 @@ bool uploadFile(const String &path, uint16_t mv) {
   return at(cmd, "DOWNLOAD", 5000);
 }
 
+// Keep reading into atBuf (without clearing it) until the line that starts
+// at position 'from' is complete.
+bool finishLine(int from, uint32_t timeoutMs) {
+  unsigned long t0 = millis();
+  while (millis() - t0 < timeoutMs) {
+    if (atBuf.indexOf('\n', from) >= 0) return true;
+    while (SerialAT.available()) atBuf += (char)SerialAT.read();
+    delay(2);
+  }
+  return false;
+}
+
 int httpFinish() {
   if (!waitFor("OK", 30000)) return -1;
   if (!at("+HTTPACTION=1", "+HTTPACTION:", 90000)) return -1;
-  waitFor("\r\n", 2000);
-  int method = 0, status = -1, dataLen = 0;
   int p = atBuf.indexOf("+HTTPACTION:");
-  String line = (p >= 0) ? atBuf.substring(p) : atBuf;
-  sscanf(line.c_str(), "+HTTPACTION: %d,%d,%d", &method, &status, &dataLen);
+  finishLine(p, 2000);
+  int method = 0, status = -1, dataLen = 0;
+  sscanf(atBuf.c_str() + p, "+HTTPACTION: %d,%d,%d", &method, &status, &dataLen);
   at("+HTTPTERM", "OK", 5000);
   return status;
 }
@@ -885,7 +899,7 @@ bool uploadFile(const String &path, uint16_t mv) {
     ]},
     { id: 'ch-9', title: 'Lab 9 · Going to sleep', blocks: [
       { t: 'lab', id: 'h9', title: 'void goToSleep()',
-        task: '<ul><li>Radio off.</li><li>Wait up to WAKE_LOW_WAIT_MS for WAKE to go LOW (the level trap).</li><li>Set PWRKEY idle, FLIGHT LOW, DTR LOW; gpio_hold_en each; gpio_deep_sleep_hold_en().</li><li>LED LOW and rtc_gpio_isolate(GPIO_NUM_12).</li><li>Arm EXT1 (any HIGH) only if WAKE is low; always arm a timer for the next heartbeat (at least 60 s).</li><li>esp_deep_sleep_start().</li></ul>',
+        task: '<ul><li>Radio off.</li><li>Wait up to WAKE_LOW_WAIT_MS for WAKE to go LOW (the level trap).</li><li>Set PWRKEY idle, FLIGHT LOW, DTR LOW; gpio_hold_en each; gpio_deep_sleep_hold_en().</li><li>LED LOW and rtc_gpio_isolate(GPIO_NUM_12).</li><li>Arm EXT1 (any HIGH) only if WAKE is low; always arm a timer for the next heartbeat (at least 60 s). If photos are still stored, come back sooner: UPLOAD_RETRY_S, doubled for each session in a row that left photos behind (uploadTries, capped at 5 doublings).</li><li>esp_deep_sleep_start().</li></ul>',
         starter: R`void goToSleep() {   // never returns
 
 }`,
@@ -898,6 +912,7 @@ bool uploadFile(const String &path, uint16_t mv) {
           { re: R`1ULL\s*<<\s*WAKE_PIN`, msg: 'mask 1ULL << WAKE_PIN' },
           { re: R`esp_sleep_enable_ext1_wakeup_io\s*\(\s*\w+\s*,\s*ESP_EXT1_WAKEUP_ANY_HIGH\s*\)`, msg: 'EXT1, any HIGH' },
           { re: R`esp_sleep_enable_timer_wakeup\s*\([^;]*1000000ULL`, msg: 'timer wake in microseconds (…1000000ULL)' },
+          { re: R`countStored\s*\([^)]*\)\s*>\s*0[\s\S]*UPLOAD_RETRY_S`, msg: 'comes back sooner while photos are waiting' },
           { re: R`if\s*\(\s*!\s*lineHigh\s*\)\s*esp_sleep_enable_ext1_wakeup_io|if\s*\(\s*digitalRead\s*\(\s*WAKE_PIN\s*\)\s*==\s*LOW\s*\)\s*esp_sleep_enable_ext1_wakeup_io`, msg: 'arms EXT1 only when WAKE is low' },
           { re: R`esp_deep_sleep_start\s*\(\s*\)`, msg: 'esp_deep_sleep_start()' }
         ],
@@ -928,6 +943,11 @@ void goToSleep() {   // never returns
 
   if (!lineHigh) esp_sleep_enable_ext1_wakeup_io(mask, ESP_EXT1_WAKEUP_ANY_HIGH);
   long untilHb = HEARTBEAT_S - (long)(nowS() - lastHeartbeat);
+  if (countStored(nullptr) > 0) {
+    int k = uploadTries > 6 ? 5 : (uploadTries > 0 ? uploadTries - 1 : 0);
+    long retry = (long)UPLOAD_RETRY_S << k;
+    if (retry < untilHb) untilHb = retry;
+  }
   if (lineHigh || untilHb < 60) untilHb = 60;
   esp_sleep_enable_timer_wakeup((uint64_t)untilHb * 1000000ULL);
   esp_deep_sleep_start();
@@ -1011,6 +1031,8 @@ void loop() {}`,
   uint16_t mvNow = readBatteryMv();
   if (mvNow >= FLOOR_LTE_MV && (photosWaiting || heartbeatDue || tamperPending)) {
     modemSession(mvNow, heartbeatDue);
+    if (countStored(nullptr) > 0) { if (uploadTries < 255) uploadTries++; }
+    else uploadTries = 0;
   }
   goToSleep();
 }
