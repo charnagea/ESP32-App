@@ -328,8 +328,9 @@ bool waitFor(const char *expect, uint32_t timeoutMs) {
   return false;
 }
 
-// No default arguments: the Arduino IDE writes its own function prototypes,
-// and defaults would then appear twice. An overload does the same job.
+// No default arguments: the Arduino IDE makes no prototype for a function that
+// has them, so a call above its definition fails ("not declared in this scope";
+// checked in CI on core 3.3.8). An overload does the same job.
 bool at(const char *cmd, const char *expect, uint32_t timeoutMs) {
   while (SerialAT.available()) SerialAT.read();      // drop old bytes
   SerialAT.print("AT");

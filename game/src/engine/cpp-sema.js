@@ -119,8 +119,15 @@ class Compiler {
     }
     const g = this.globals.get(name);
     if (g && (!this.fn || g.index < this.fn.index || g.always)) return g;
-    const f = this.funcs.get(name);
-    if (f) return { k: 'func', name, list: f };
+    let f = this.funcs.get(name);
+    if (f) {
+      /* The Arduino IDE makes no prototype for a function with default arguments in a .ino
+         file (checked in CI with esp32 core 3.3.8), so it is unknown above its definition. */
+      const here = this.fn ? this.fn.index : this.declIndex;
+      const seen = f.filter(fi => !fi.hiddenUntil || here === undefined || here >= fi.hiddenUntil);
+      if (seen.length) return { k: 'func', name, list: seen };
+      f = null;
+    }
     if (this.userEnv && !this.sys.symbols.has(name)) {
       const ec = this.userEnv.enumConsts.get(name);
       if (ec) return { k: 'const', type: ec.type, value: ec.value };
@@ -1258,8 +1265,20 @@ class Compiler {
     return false;
   }
   compile(ast) {
-    // pass 1: declare all functions (Arduino generates prototypes for you)
-    for (const d of ast) if (d.k === 'func' || d.k === 'proto') this.declareFunc(d);
+    // pass 1: declare all functions (Arduino generates prototypes for you) — with the IDE's
+    // two exceptions, both checked in CI against esp32 core 3.3.8
+    let pos = 0;
+    const protoSeen = new Set();
+    for (const d of ast) {
+      pos++;
+      if (d.k === 'proto') protoSeen.add(d.name);
+      if (d.k !== 'func' && d.k !== 'proto') continue;
+      const inIno = d.at && /\.ino$/.test(d.at.file || '');
+      if (d.k === 'func' && inIno && d.attrs && d.attrs['cxx:noreturn'] && !protoSeen.has(d.name))
+        this.err(`function '${typeStr(d.type.canon.ret)} ${d.name}(${d.params.map(p => typeStr(p.type)).join(', ')})' declared '[[noreturn]]' but its first declaration was not — the Arduino IDE adds a prototype for it at the top of the sketch, without the attribute. Leave [[noreturn]] out and say it in a comment.`, d.at);
+      const info = this.declareFunc(d);
+      if (d.k === 'func' && inIno && !protoSeen.has(d.name) && d.params.some(p => p.def)) info.hiddenUntil = info.hiddenUntil ? Math.min(info.hiddenUntil, pos) : pos;
+    }
     // pass 2: globals in order, then function bodies
     let idx = 0;
     const funcsAt = [];

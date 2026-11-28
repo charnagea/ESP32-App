@@ -27,9 +27,9 @@ The firmware in this game, and in `firmware/` of this repo, is **untested on har
 
 ## Layout
 
-- `src/index.html`: the page. It loads `engine/` (C++ front end, VM, compiler), `sim/` (boards, circuit, world, model numbers), `game/` (levels, runner, embedded reference firmware), `ui/` (interface) and `vendor/codemirror` (CodeMirror 5.65.18, MIT licence).
+- `src/index.html`: the page. It loads `engine/` (C++ front end, VM, compiler), `sim/` (boards, circuit, world, model numbers), `game/` (levels, runner, embedded reference firmware), `ui/` (interface) and `vendor/codemirror` (the CodeMirror 5.65.18 stylesheet and licence; the editor scripts load from jsDelivr, and without them the editor falls back to a plain text box).
 - `tests/levels.test.js`: for every level, the solution must pass every objective, and each listed mistake must fail the objective it names. Run with `node tests/levels.test.js`.
 - `tests/export-sketches.js`: writes every level's solution as an Arduino sketch folder. CI compiles them all with arduino-cli and esp32 core 3.3.8, so code that passes in the game also compiles for real.
-- `tests/probes/`: two compiler probes, for default arguments and for `[[noreturn]]` on functions defined after their first use. They check a claim the course makes about the Arduino IDE's generated prototypes.
+- `tests/probes/`: two compiler probes, for default arguments and for `[[noreturn]]` on functions defined after their first use. On esp32 core 3.3.8 (CI build 3) both fail, as the course says: a function with default arguments gets no generated prototype, so it is "not declared in this scope" above its definition, and a `[[noreturn]]` function gets a prototype without the attribute, which GCC rejects. The game's compiler reports the same two errors.
 
 To run it locally, serve `src/` with any static web server (for example `python3 -m http.server` in `src/`) and open `index.html`.

@@ -485,7 +485,7 @@ class Parser {
   }
   cxxAttr(attrs) {
     this.next(); this.next();
-    while (!(this.is(']') && this.is(']', 1))) { const t = this.next(); if (t.t === 'eof') this.err("expected ']]'"); if (t.t === 'id') attrs[t.v] = true; }
+    while (!(this.is(']') && this.is(']', 1))) { const t = this.next(); if (t.t === 'eof') this.err("expected ']]'"); if (t.t === 'id') { attrs[t.v] = true; attrs['cxx:' + t.v] = true; } }
     this.next(); this.next();
   }
 

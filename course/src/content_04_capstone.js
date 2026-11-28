@@ -728,7 +728,7 @@ bool at(const char *cmd) {
           { re: R`SerialAT\.print\s*\(\s*"AT"\s*\)`, msg: 'sends "AT"' },
           { re: R`SerialAT\.print\s*\(\s*"\\r\\n"\s*\)`, msg: 'ends with "\\r\\n"' },
           { re: R`return\s+waitFor\s*\(|=\s*waitFor\s*\(`, msg: 'at() uses waitFor()' },
-          { re: R`=\s*"OK"`, not: true, msg: 'no default arguments (Arduino prototypes would clash)' },
+          { re: R`=\s*"OK"`, not: true, msg: 'no default arguments (the IDE makes no prototype for such a function)' },
           { re: R`bool\s+at\s*\(\s*const\s+char\s*\*\s*\w+\s*\)\s*\{[^}]*at\s*\(\s*\w+\s*,\s*"OK"\s*,\s*1000\s*\)`, msg: 'short overload at(cmd) calls at(cmd, "OK", 1000)' }
         ],
         solution: R`bool waitFor(const char *expect, uint32_t timeoutMs) {
